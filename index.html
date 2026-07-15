@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Particle Gestures — Interactive 3D Hand Tracking</title>
+    <meta name="description" content="Real-time 3D particle system that reacts to hand gestures captured from your webcam.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            overflow: hidden;
+            background: #06060e;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            color: #fff;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        canvas#renderCanvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+
+        /* ── Loading Overlay ────────────────────────────── */
+        #loading-overlay {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(ellipse at center, #0d0d1a 0%, #06060e 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 200;
+            transition: opacity 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        #loading-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        .spinner {
+            width: 48px;
+            height: 48px;
+            border: 3px solid rgba(255,255,255,0.06);
+            border-top-color: #00e5a0;
+            border-radius: 50%;
+            animation: spin 0.9s linear infinite;
+        }
+        .loading-label {
+            margin-top: 20px;
+            font-size: 13px;
+            font-weight: 400;
+            color: rgba(255,255,255,0.45);
+            letter-spacing: 0.3px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* ── Status Pill ────────────────────────────────── */
+        #status-pill {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: rgba(12, 12, 24, 0.55);
+            backdrop-filter: blur(28px);
+            -webkit-backdrop-filter: blur(28px);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 40px;
+            padding: 8px 18px 8px 12px;
+            z-index: 20;
+            transition: border-color 0.4s;
+        }
+        #status-pill.active {
+            border-color: rgba(0, 229, 160, 0.25);
+        }
+        #status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #333;
+            transition: all 0.35s;
+            flex-shrink: 0;
+        }
+        #status-dot.on {
+            background: #00e5a0;
+            box-shadow: 0 0 10px rgba(0,229,160,0.55);
+        }
+        #status-label {
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0.5px;
+            color: rgba(255,255,255,0.5);
+            white-space: nowrap;
+        }
+
+        /* ── Webcam Preview ─────────────────────────────── */
+        #webcam-video {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            width: 180px;
+            border-radius: 14px;
+            border: 1px solid rgba(255,255,255,0.1);
+            object-fit: cover;
+            transform: scaleX(-1);
+            opacity: 0;
+            z-index: 15;
+            transition: opacity 0.6s;
+            box-shadow: 0 4px 24px rgba(0,0,0,0.5);
+        }
+        #webcam-video.visible {
+            opacity: 0.75;
+        }
+
+        /* ── Control Panel ──────────────────────────────── */
+        #panel {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 210px;
+            background: rgba(12, 12, 28, 0.5);
+            backdrop-filter: blur(32px);
+            -webkit-backdrop-filter: blur(32px);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 20px;
+            padding: 22px 16px 20px;
+            z-index: 20;
+            box-shadow: 0 12px 48px rgba(0,0,0,0.35);
+        }
+        .section-title {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: rgba(255,255,255,0.3);
+            margin-bottom: 10px;
+        }
+        .template-btn {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            padding: 9px 13px;
+            margin-bottom: 5px;
+            background: rgba(255,255,255,0.03);
+            border: 1px solid rgba(255,255,255,0.05);
+            border-radius: 11px;
+            color: rgba(255,255,255,0.65);
+            font-family: 'Inter', sans-serif;
+            font-size: 12.5px;
+            font-weight: 400;
+            cursor: pointer;
+            transition: all 0.22s ease;
+            text-align: left;
+            outline: none;
+        }
+        .template-btn .icon {
+            font-size: 15px;
+            width: 22px;
+            text-align: center;
+            flex-shrink: 0;
+        }
+        .template-btn:hover {
+            background: rgba(255,255,255,0.07);
+            border-color: rgba(255,255,255,0.12);
+            color: #fff;
+            transform: translateX(3px);
+        }
+        .template-btn.active {
+            background: linear-gradient(135deg, rgba(0,229,160,0.12) 0%, rgba(0,170,255,0.1) 100%);
+            border-color: rgba(0,229,160,0.28);
+            color: #5dffc5;
+            font-weight: 500;
+        }
+        .template-btn.active:hover {
+            transform: translateX(3px);
+        }
+
+        .divider {
+            height: 1px;
+            background: rgba(255,255,255,0.06);
+            margin: 14px 0;
+        }
+
+        .color-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-top: 6px;
+        }
+        .color-swatch-wrap {
+            position: relative;
+            width: 34px;
+            height: 34px;
+            flex-shrink: 0;
+        }
+        .color-swatch-wrap input[type="color"] {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+            background: transparent;
+            padding: 0;
+        }
+        .color-swatch-wrap input[type="color"]::-webkit-color-swatch-wrapper {
+            padding: 2px;
+        }
+        .color-swatch-wrap input[type="color"]::-webkit-color-swatch {
+            border: 2px solid rgba(255,255,255,0.15);
+            border-radius: 50%;
+        }
+        .color-swatch-wrap input[type="color"]::-moz-color-swatch {
+            border: 2px solid rgba(255,255,255,0.15);
+            border-radius: 50%;
+        }
+        .color-hex {
+            font-size: 12px;
+            font-weight: 400;
+            color: rgba(255,255,255,0.4);
+            font-family: 'Inter', monospace;
+            letter-spacing: 0.5px;
+        }
+
+        /* ── Tension Meter ──────────────────────────────── */
+        .meter-section {
+            margin-top: 4px;
+        }
+        .meter-track {
+            width: 100%;
+            height: 4px;
+            background: rgba(255,255,255,0.06);
+            border-radius: 2px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        .meter-fill {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #00e5a0, #00b4ff);
+            border-radius: 2px;
+            transition: width 0.15s ease-out;
+        }
+
+        /* ── Hint Text ──────────────────────────────────── */
+        #hint {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 11px;
+            color: rgba(255,255,255,0.2);
+            letter-spacing: 0.5px;
+            z-index: 15;
+            pointer-events: none;
+            transition: opacity 0.5s;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay">
+        <div class="spinner"></div>
+        <div class="loading-label" id="loading-label">Initializing hand tracking…</div>
+    </div>
+
+    <!-- Status Indicator -->
+    <div id="status-pill">
+        <div id="status-dot"></div>
+        <span id="status-label">Waiting for camera…</span>
+    </div>
+
+    <!-- Webcam Preview -->
+    <video id="webcam-video" autoplay playsinline muted></video>
+
+    <!-- Control Panel -->
+    <div id="panel">
+        <div class="section-title">Shape</div>
+        <button class="template-btn active" data-template="heart" id="btn-heart">
+            <span class="icon">♥</span><span>Heart</span>
+        </button>
+        <button class="template-btn" data-template="flower" id="btn-flower">
+            <span class="icon">✿</span><span>Flower</span>
+        </button>
+        <button class="template-btn" data-template="saturn" id="btn-saturn">
+            <span class="icon">◎</span><span>Saturn</span>
+        </button>
+        <button class="template-btn" data-template="buddha" id="btn-buddha">
+            <span class="icon">☸</span><span>Buddha</span>
+        </button>
+        <button class="template-btn" data-template="fireworks" id="btn-fireworks">
+            <span class="icon">✦</span><span>Fireworks</span>
+        </button>
+
+        <div class="divider"></div>
+
+        <div class="section-title">Colour</div>
+        <div class="color-row">
+            <div class="color-swatch-wrap">
+                <input type="color" id="color-picker" value="#00e5a0">
+            </div>
+            <span class="color-hex" id="color-hex-label">#00e5a0</span>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="meter-section">
+            <div class="section-title">Hand Openness</div>
+            <div class="meter-track">
+                <div class="meter-fill" id="meter-fill"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Hint -->
+    <div id="hint">Open or close your hand to control the particles · Drag to rotate</div>
+
+    <!-- Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <script>
+    /* ================================================================
+       PARTICLE GESTURES — Complete Application
+       ================================================================ */
+    (function () {
+        'use strict';
+
+        // ─── Constants ─────────────────────────────────────────────
+        const PARTICLE_COUNT = 2800;
+        const LERP_SPEED     = 0.022;
+        const SCALE_LERP     = 0.045;
+
+        // ─── Mutable State ─────────────────────────────────────────
+        let currentTemplateName = 'heart';
+        let targetPositions     = new Float32Array(PARTICLE_COUNT * 3);
+        let handOpenness        = 1.0;   // 0 = fist, 1 = open palm
+        let handsDetected       = false;
+        let targetScale         = 1.0;
+        let currentScale        = 1.0;
+        let elapsedTime         = 0;
+        let lastFrameTime       = performance.now();
+        let handLostTimestamp   = 0;
+        let cameraReady         = false;
+
+        // ─── DOM Refs ──────────────────────────────────────────────
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const loadingLabel   = document.getElementById('loading-label');
+        const statusDot      = document.getElementById('status-dot');
+        const statusLabel    = document.getElementById('status-label');
+        const statusPill     = document.getElementById('status-pill');
+        const videoEl        = document.getElementById('webcam-video');
+        const meterFill      = document.getElementById('meter-fill');
+        const colorPicker    = document.getElementById('color-picker');
+        const colorHexLabel  = document.getElementById('color-hex-label');
+        const hintEl         = document.getElementById('hint');
+
+        // ─── Three.js Setup ────────────────────────────────────────
+        const scene    = new THREE.Scene();
+        const camera3d = new THREE.PerspectiveCamera(
+            55, window.innerWidth / window.innerHeight, 0.1, 500
+        );
+        camera3d.position.set(0, 0.3, 8);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setClearColor(0x06060e);
+        renderer.domElement.id = 'renderCanvas';
+        document.body.insertBefore(renderer.domElement, document.body.firstChild);
+
+        // Subtle fog for depth
+        scene.fog = new THREE.FogExp2(0x06060e, 0.035);
+
+        // ─── Particle Glow Texture ─────────────────────────────────
+        function makeGlowTexture() {
+            const size = 128;
+            const c = document.createElement('canvas');
+            c.width = c.height = size;
+            const ctx = c.getContext('2d');
+            const g = ctx.createRadialGradient(
+                size / 2, size / 2, 0,
+                size / 2, size / 2, size / 2
+            );
+            g.addColorStop(0.0, 'rgba(255,255,255,1)');
+            g.addColorStop(0.12, 'rgba(255,255,255,0.85)');
+            g.addColorStop(0.35, 'rgba(255,255,255,0.35)');
+            g.addColorStop(0.65, 'rgba(255,255,255,0.08)');
+            g.addColorStop(1.0, 'rgba(255,255,255,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, size, size);
+            return new THREE.CanvasTexture(c);
+        }
+
+        // ─── Particle Material ─────────────────────────────────────
+        const particleColor = new THREE.Color(0x00e5a0);
+        const particleMat = new THREE.PointsMaterial({
+            size: 0.09,
+            map: makeGlowTexture(),
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            color: particleColor,
+            sizeAttenuation: true
+        });
+
+        // ─── Particle Geometry ─────────────────────────────────────
+        const geometry  = new THREE.BufferGeometry();
+        const positions = new Float32Array(PARTICLE_COUNT * 3);
+
+        // Initialise at origin (will lerp to first template)
+        for (let i = 0; i < PARTICLE_COUNT * 3; i++) {
+            positions[i] = (Math.random() - 0.5) * 0.5;
+        }
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+        const particleGroup = new THREE.Group();
+        const points = new THREE.Points(geometry, particleMat);
+        particleGroup.add(points);
+        scene.add(particleGroup);
+
+        // ─── Background Star Field ─────────────────────────────────
+        (function createStars() {
+            const N = 600;
+            const g = new THREE.BufferGeometry();
+            const p = new Float32Array(N * 3);
+            for (let i = 0; i < N; i++) {
+                p[i * 3]     = (Math.random() - 0.5) * 80;
+                p[i * 3 + 1] = (Math.random() - 0.5) * 80;
+                p[i * 3 + 2] = (Math.random() - 0.5) * 80;
+            }
+            g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+            const m = new THREE.PointsMaterial({
+                size: 0.06,
+                color: 0x3a3a5c,
+                transparent: true,
+                opacity: 0.5,
+                depthWrite: false
+            });
+            const s = new THREE.Points(g, m);
+            scene.add(s);
+        })();
+
+        // ═════════════════════════════════════════════════════════════
+        //  TEMPLATE GENERATORS
+        // ═════════════════════════════════════════════════════════════
+
+        function generateHeart(count) {
+            const out = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                const t = Math.random() * Math.PI * 2;
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = 13 * Math.cos(t)
+                        - 5  * Math.cos(2 * t)
+                        - 2  * Math.cos(3 * t)
+                        -      Math.cos(4 * t);
+                const z = (Math.random() - 0.5) * 4;
+                const s = 0.16;
+                const jitter = 0.25;
+                out[i * 3]     = x * s + (Math.random() - 0.5) * jitter;
+                out[i * 3 + 1] = y * s + (Math.random() - 0.5) * jitter;
+                out[i * 3 + 2] = z * s * 0.35;
+            }
+            return out;
+        }
+
+        function generateFlower(count) {
+            const out = new Float32Array(count * 3);
+            const PETALS = 6;
+            const centerFrac = 0.14;
+            const centerN = Math.floor(count * centerFrac);
+
+            for (let i = 0; i < count; i++) {
+                const idx = i * 3;
+                if (i < centerN) {
+                    // Phyllotaxis centre
+                    const angle = i * 2.39996323;
+                    const r = 0.4 * Math.sqrt(i / centerN);
+                    out[idx]     = r * Math.cos(angle);
+                    out[idx + 1] = r * Math.sin(angle);
+                    out[idx + 2] = (Math.random() - 0.5) * 0.18;
+                } else {
+                    // Petals
+                    const pi = Math.floor(Math.random() * PETALS);
+                    const baseA = (pi / PETALS) * Math.PI * 2;
+                    const t = Math.pow(Math.random(), 0.6);
+                    const len = 0.55 + t * 2.3;
+                    const width = Math.sin(t * Math.PI) * 0.65;
+                    const lat = (Math.random() - 0.5) * width;
+                    const perpA = baseA + Math.PI / 2;
+                    out[idx]     = len * Math.cos(baseA) + lat * Math.cos(perpA);
+                    out[idx + 1] = len * Math.sin(baseA) + lat * Math.sin(perpA);
+                    out[idx + 2] = Math.sin(t * Math.PI) * 0.55 + (Math.random() - 0.5) * 0.12;
+                }
+            }
+            return out;
+        }
+
+        function generateSaturn(count) {
+            const out = new Float32Array(count * 3);
+            const sphereN = Math.floor(count * 0.52);
+
+            for (let i = 0; i < count; i++) {
+                const idx = i * 3;
+                if (i < sphereN) {
+                    // Sphere (uniform volume)
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi   = Math.acos(2 * Math.random() - 1);
+                    const r     = 1.25 * Math.cbrt(Math.random());
+                    out[idx]     = r * Math.sin(phi) * Math.cos(theta);
+                    out[idx + 1] = r * Math.sin(phi) * Math.sin(theta);
+                    out[idx + 2] = r * Math.cos(phi);
+                } else {
+                    // Ring (tilted annulus)
+                    const angle = Math.random() * Math.PI * 2;
+                    const r = 2.0 + Math.random() * 1.1;
+                    const tilt = 0.38;
+                    out[idx]     = r * Math.cos(angle);
+                    out[idx + 1] = r * Math.sin(angle) * Math.sin(tilt)
+                                 + (Math.random() - 0.5) * 0.06;
+                    out[idx + 2] = r * Math.sin(angle) * Math.cos(tilt)
+                                 + (Math.random() - 0.5) * 0.06;
+                }
+            }
+            return out;
+        }
+
+        function generateBuddha(count) {
+            const out = new Float32Array(count * 3);
+
+            // Profile function: returns max radius at normalised height h ∈ [0, 6]
+            function profileR(h) {
+                if (h < 0.25) return 2.1;
+                if (h < 0.7)  return 1.9;
+                if (h < 1.4)  return 1.7 + 0.25 * Math.sin(((h - 0.7) / 0.7) * Math.PI);
+                if (h < 1.9)  return 1.15 - 0.25 * ((h - 1.4) / 0.5);
+                if (h < 2.15) return 0.9;
+                if (h < 3.0)  return 0.9 + 0.55 * Math.sin(((h - 2.15) / 0.85) * Math.PI);
+                if (h < 3.45) return 1.45;
+                if (h < 3.75) return 0.55;
+                if (h < 4.75) {
+                    const t = (h - 3.75) / 1.0;
+                    return 0.9 * Math.sin(t * Math.PI);
+                }
+                if (h < 5.15) return Math.max(0.05, 0.38 * (1 - (h - 4.75) / 0.4));
+                return 0;
+            }
+
+            let generated = 0;
+            while (generated < count) {
+                const h = Math.random() * 5.3;
+                const maxR = profileR(h);
+                if (maxR <= 0.01) continue;
+
+                const angle = Math.random() * Math.PI * 2;
+                const surfBias = 0.25 + 0.75 * Math.pow(Math.random(), 0.35);
+                const r = surfBias * maxR;
+                const y = h - 2.65;   // centre vertically
+                const sc = 0.7;
+                out[generated * 3]     = r * Math.cos(angle) * sc;
+                out[generated * 3 + 1] = y * sc;
+                out[generated * 3 + 2] = r * Math.sin(angle) * 0.55 * sc;
+                generated++;
+            }
+            return out;
+        }
+
+        function generateFireworks(count) {
+            const out = new Float32Array(count * 3);
+            const BURSTS = 5;
+            const centers = [];
+            for (let b = 0; b < BURSTS; b++) {
+                centers.push({
+                    x: (Math.random() - 0.5) * 4.5,
+                    y: (Math.random() - 0.3) * 3.5 + 0.8,
+                    z: (Math.random() - 0.5) * 3.0
+                });
+            }
+            const perBurst = Math.ceil(count / BURSTS);
+
+            for (let i = 0; i < count; i++) {
+                const bi = Math.min(Math.floor(i / perBurst), BURSTS - 1);
+                const c = centers[bi];
+                const theta = Math.random() * Math.PI * 2;
+                const phi   = Math.acos(2 * Math.random() - 1);
+                const r = Math.pow(Math.random(), 0.35) * 1.9;
+                out[i * 3]     = c.x + r * Math.sin(phi) * Math.cos(theta);
+                out[i * 3 + 1] = c.y + r * Math.sin(phi) * Math.sin(theta);
+                out[i * 3 + 2] = c.z + r * Math.cos(phi);
+            }
+            return out;
+        }
+
+        // ─── Template Switcher ─────────────────────────────────────
+        const generators = {
+            heart:     generateHeart,
+            flower:    generateFlower,
+            saturn:    generateSaturn,
+            buddha:    generateBuddha,
+            fireworks: generateFireworks
+        };
+
+        function setTemplate(name) {
+            if (!generators[name]) return;
+            currentTemplateName = name;
+            targetPositions = generators[name](PARTICLE_COUNT);
+
+            document.querySelectorAll('.template-btn').forEach(function (btn) {
+                btn.classList.toggle('active', btn.dataset.template === name);
+            });
+        }
+
+        // Kick off with heart
+        setTemplate('heart');
+
+        // ═════════════════════════════════════════════════════════════
+        //  HAND TRACKING (MediaPipe Hands)
+        // ═════════════════════════════════════════════════════════════
+
+        function computeOpenness(landmarks) {
+            // Palm centre = avg of wrist + MCP joints
+            var px = 0, py = 0, pz = 0;
+            var palmIdx = [0, 5, 9, 13, 17];
+            for (var j = 0; j < palmIdx.length; j++) {
+                var lm = landmarks[palmIdx[j]];
+                px += lm.x;  py += lm.y;  pz += lm.z;
+            }
+            px /= palmIdx.length;
+            py /= palmIdx.length;
+            pz /= palmIdx.length;
+
+            // Fingertip distances
+            var tipIdx = [4, 8, 12, 16, 20];
+            var total = 0;
+            for (var k = 0; k < tipIdx.length; k++) {
+                var tip = landmarks[tipIdx[k]];
+                var dx = tip.x - px;
+                var dy = tip.y - py;
+                var dz = tip.z - pz;
+                total += Math.sqrt(dx * dx + dy * dy + dz * dz);
+            }
+            var avg = total / tipIdx.length;
+            return Math.max(0, Math.min(1, (avg - 0.04) / 0.2));
+        }
+
+        function onHandResults(results) {
+            var multi = results.multiHandLandmarks;
+            if (multi && multi.length > 0) {
+                handsDetected = true;
+                handLostTimestamp = 0;
+
+                var sum = 0;
+                for (var h = 0; h < multi.length; h++) {
+                    sum += computeOpenness(multi[h]);
+                }
+                handOpenness = sum / multi.length;
+
+                statusDot.classList.add('on');
+                statusPill.classList.add('active');
+                statusLabel.textContent = multi.length + ' hand' +
+                    (multi.length > 1 ? 's' : '') + ' tracked';
+                meterFill.style.width = Math.round(handOpenness * 100) + '%';
+            } else {
+                if (handLostTimestamp === 0) handLostTimestamp = performance.now();
+                if (performance.now() - handLostTimestamp > 400) {
+                    handsDetected = false;
+                    statusDot.classList.remove('on');
+                    statusPill.classList.remove('active');
+                    statusLabel.textContent = 'No hands detected';
+                }
+            }
+        }
+
+        function initHandTracking() {
+            try {
+                var mpHands = new Hands({
+                    locateFile: function (file) {
+                        return 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/' + file;
+                    }
+                });
+
+                mpHands.setOptions({
+                    maxNumHands: 2,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.55,
+                    minTrackingConfidence: 0.5
+                });
+
+                mpHands.onResults(onHandResults);
+
+                var mpCamera = new Camera(videoEl, {
+                    onFrame: function () {
+                        return mpHands.send({ image: videoEl });
+                    },
+                    width: 640,
+                    height: 480
+                });
+
+                mpCamera.start().then(function () {
+                    cameraReady = true;
+                    videoEl.classList.add('visible');
+                    loadingLabel.textContent = 'Loading hand model…';
+                    setTimeout(function () {
+                        loadingOverlay.classList.add('hidden');
+                    }, 2200);
+                }).catch(function (err) {
+                    console.error('Camera start failed:', err);
+                    loadingLabel.textContent = 'Camera denied — enjoy idle mode!';
+                    statusLabel.textContent = 'Camera unavailable';
+                    setTimeout(function () {
+                        loadingOverlay.classList.add('hidden');
+                    }, 2500);
+                });
+            } catch (err) {
+                console.error('Hand tracking init error:', err);
+                loadingLabel.textContent = 'Hand tracking unavailable — enjoy idle mode!';
+                statusLabel.textContent = 'Tracking unavailable';
+                setTimeout(function () {
+                    loadingOverlay.classList.add('hidden');
+                }, 2500);
+            }
+        }
+
+        // Start tracking after a tick so DOM is ready
+        setTimeout(initHandTracking, 100);
+
+        // ═════════════════════════════════════════════════════════════
+        //  MOUSE / TOUCH ROTATION
+        // ═════════════════════════════════════════════════════════════
+
+        var targetRotY = 0, targetRotX = 0;
+        var dragging   = false;
+        var prevMX = 0, prevMY = 0;
+
+        renderer.domElement.addEventListener('pointerdown', function (e) {
+            if (e.target.closest('#panel')) return;
+            dragging = true;
+            prevMX = e.clientX;
+            prevMY = e.clientY;
+        });
+        window.addEventListener('pointerup', function () { dragging = false; });
+        window.addEventListener('pointermove', function (e) {
+            if (!dragging) return;
+            targetRotY += (e.clientX - prevMX) * 0.005;
+            targetRotX += (e.clientY - prevMY) * 0.004;
+            targetRotX = Math.max(-1.1, Math.min(1.1, targetRotX));
+            prevMX = e.clientX;
+            prevMY = e.clientY;
+        });
+
+        // ═════════════════════════════════════════════════════════════
+        //  RENDER LOOP
+        // ═════════════════════════════════════════════════════════════
+
+        // Pre-compute per-particle phase offsets for shimmer
+        var shimmerPhase = new Float32Array(PARTICLE_COUNT);
+        for (var sp = 0; sp < PARTICLE_COUNT; sp++) {
+            shimmerPhase[sp] = Math.random() * Math.PI * 2;
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            var now = performance.now();
+            var dt  = Math.min((now - lastFrameTime) / 1000, 0.05);
+            lastFrameTime = now;
+            elapsedTime += dt;
+
+            var posAttr  = geometry.attributes.position;
+            var posArray = posAttr.array;
+
+            // Lerp positions toward target + shimmer
+            var shimAmp = 0.018;
+            var t1 = elapsedTime * 1.4;
+            var t2 = elapsedTime * 1.1;
+            var t3 = elapsedTime * 0.9;
+
+            for (var i = 0; i < PARTICLE_COUNT; i++) {
+                var i3 = i * 3;
+                var ph = shimmerPhase[i];
+
+                // Lerp
+                posArray[i3]     += (targetPositions[i3]     - posArray[i3])     * LERP_SPEED;
+                posArray[i3 + 1] += (targetPositions[i3 + 1] - posArray[i3 + 1]) * LERP_SPEED;
+                posArray[i3 + 2] += (targetPositions[i3 + 2] - posArray[i3 + 2]) * LERP_SPEED;
+
+                // Shimmer
+                posArray[i3]     += Math.sin(t1 + ph) * shimAmp;
+                posArray[i3 + 1] += Math.cos(t2 + ph * 1.3) * shimAmp;
+                posArray[i3 + 2] += Math.sin(t3 + ph * 0.7) * shimAmp;
+            }
+            posAttr.needsUpdate = true;
+
+            // Scale from hand openness
+            if (handsDetected) {
+                targetScale = 0.45 + handOpenness * 1.15;
+            } else {
+                // Idle breathing
+                targetScale = 1.0 + Math.sin(elapsedTime * 0.7) * 0.07;
+            }
+            currentScale += (targetScale - currentScale) * SCALE_LERP;
+            particleGroup.scale.set(currentScale, currentScale, currentScale);
+
+            // Rotation
+            if (!dragging && !handsDetected) {
+                targetRotY += dt * 0.18;
+            }
+            particleGroup.rotation.y += (targetRotY - particleGroup.rotation.y) * 0.045;
+            particleGroup.rotation.x += (targetRotX - particleGroup.rotation.x) * 0.045;
+
+            renderer.render(scene, camera3d);
+        }
+
+        animate();
+
+        // ═════════════════════════════════════════════════════════════
+        //  UI EVENT HANDLERS
+        // ═════════════════════════════════════════════════════════════
+
+        document.querySelectorAll('.template-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                setTemplate(btn.dataset.template);
+            });
+        });
+
+        colorPicker.addEventListener('input', function (e) {
+            var hex = e.target.value;
+            particleColor.set(hex);
+            particleMat.color = particleColor;
+            colorHexLabel.textContent = hex;
+        });
+
+        // Resize
+        window.addEventListener('resize', function () {
+            camera3d.aspect = window.innerWidth / window.innerHeight;
+            camera3d.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Hide hint after first interaction
+        var hintHidden = false;
+        function hideHint() {
+            if (hintHidden) return;
+            hintHidden = true;
+            hintEl.style.opacity = '0';
+        }
+        window.addEventListener('pointerdown', hideHint, { once: true });
+
+    })();
+    </script>
+</body>
+</html>
